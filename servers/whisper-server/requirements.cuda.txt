@@ -1,0 +1,3 @@
+-r requirements.txt
+# Same Python deps; CUDA runtime comes from the nvidia base image + host driver.
+# ctranslate2 Linux wheels include CUDA kernels when available.

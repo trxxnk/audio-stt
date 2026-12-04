@@ -1,0 +1,16 @@
+.env
+.venv/
+.logs/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+models/**
+!models/**/README.md
+*.wav
+*.mp3
+*.onnx
+*.bin
+.idea/
+.vscode/

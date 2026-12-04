@@ -1,0 +1,77 @@
+# CPU stack (no NVIDIA runtime)
+#   docker compose -f compose/docker-compose.cpu.yml --env-file .env up --build
+
+name: audio-stt-cpu
+
+services:
+  whisper-server:
+    image: audio-stt/whisper-server:cpu
+    build:
+      context: ..
+      dockerfile: servers/whisper-server/Dockerfile.cpu
+    ports: ["9410:9410"]
+    environment:
+      WHISPER_MODEL_PATH: /models/whisper
+      WHISPER_MODEL_SIZE: ${WHISPER_MODEL_SIZE:-large-v3}
+      WHISPER_DEVICE: cpu
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
+    volumes:
+      - ../models/whisper:/models/whisper
+
+  gigaam-server:
+    image: audio-stt/gigaam-server:cpu
+    build:
+      context: ..
+      dockerfile: servers/gigaam-server/Dockerfile.cpu
+    ports: ["9411:9411"]
+    environment:
+      GIGAAM_MODEL: ${GIGAAM_MODEL:-gigaam-v3-e2e-rnnt}
+      GIGAAM_MODEL_PATH: /models/gigaam
+      GIGAAM_GPU: "off"
+    volumes:
+      - ../models/gigaam:/models/gigaam
+
+  pyannote-server:
+    image: audio-stt/pyannote-server:cpu
+    build:
+      context: ..
+      dockerfile: servers/pyannote-server/Dockerfile.cpu
+    ports: ["9412:9412"]
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}
+      PYANNOTE_PIPELINE: ${PYANNOTE_PIPELINE:-pyannote/speaker-diarization-community-1}
+      PYANNOTE_MODEL_PATH: /models/pyannote/speaker-diarization-community-1
+    volumes:
+      - ../models/pyannote:/models/pyannote
+
+  diarize-transcribe:
+    image: audio-stt/diarize-transcribe:cpu
+    build:
+      context: ..
+      dockerfile: pipelines/diarize-transcribe/Dockerfile
+    ports: ["9413:9413"]
+    environment:
+      PYANNOTE_URL: http://pyannote-server:9412
+      WHISPER_URL: http://whisper-server:9410
+      GIGAAM_URL: http://gigaam-server:9411
+      PIPELINE_STRATEGY: ${PIPELINE_STRATEGY:-align}
+    depends_on:
+      - whisper-server
+      - gigaam-server
+      - pyannote-server
+
+  stt-gateway:
+    image: audio-stt/stt-gateway:cpu
+    build:
+      context: ..
+      dockerfile: gateway/stt-gateway/Dockerfile
+    ports: ["9400:9400"]
+    environment:
+      WHISPER_URL: http://whisper-server:9410
+      GIGAAM_URL: http://gigaam-server:9411
+      PIPELINE_URL: http://diarize-transcribe:9413
+      STRICT: ${STRICT:-true}
+    depends_on:
+      - whisper-server
+      - gigaam-server
+      - diarize-transcribe

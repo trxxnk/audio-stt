@@ -1,0 +1,7 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.12
+numpy>=1.26.0
+huggingface_hub>=0.24.0
+pyannote.audio>=3.3.0
+# Install torch separately via requirements.cpu.txt / requirements.cuda.txt

@@ -1,0 +1,25 @@
+FROM nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      python3.11 python3.11-venv python3-pip ffmpeg \
+    && ln -sf /usr/bin/python3.11 /usr/local/bin/python \
+    && ln -sf /usr/bin/pip3 /usr/local/bin/pip \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY packages/stt_common /opt/stt_common
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir /opt/stt_common
+
+COPY servers/pyannote-server/requirements.txt \
+     servers/pyannote-server/requirements.cuda.txt /app/
+RUN pip install --no-cache-dir -r /app/requirements.cuda.txt
+
+COPY servers/pyannote-server/app /app/app
+
+ENV HOST=0.0.0.0 PORT=9412 \
+    RUNTIME=cuda
+EXPOSE 9412
+LABEL org.audio-stt.runtime=cuda
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "9412"]

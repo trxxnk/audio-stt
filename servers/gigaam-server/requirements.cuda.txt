@@ -1,0 +1,3 @@
+-r requirements.txt
+onnxruntime-gpu>=1.17.0
+# Host/image must provide CUDA + cuDNN compatible with the wheel.

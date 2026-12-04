@@ -1,0 +1,2 @@
+-r requirements.txt
+# CTranslate2 CPU wheels come with faster-whisper / ctranslate2 on PyPI

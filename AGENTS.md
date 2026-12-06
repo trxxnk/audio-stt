@@ -2,6 +2,7 @@
 
 Контекст для AI-агентов в monorepo локального STT-стека.
 
+Перед работой / при смене устройства читай [`docs/CONTINUITY.md`](docs/CONTINUITY.md). План: [`docs/ROADMAP.md`](docs/ROADMAP.md).  
 Контракт API: [`docs/STT_CONTRACT_v0.1.md`](docs/STT_CONTRACT_v0.1.md).  
 CPU/CUDA образы: [`docs/RUNTIME.md`](docs/RUNTIME.md).  
 Обзор для людей: [`README.md`](README.md).

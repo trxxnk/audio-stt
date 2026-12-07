@@ -9,6 +9,8 @@ services:
     build:
       context: ..
       dockerfile: servers/whisper-server/Dockerfile.cpu
+      args:
+        CORPORATE_CA_B64: ${CORPORATE_CA_B64:-}
     ports: ["9410:9410"]
     environment:
       WHISPER_MODEL_PATH: /models/whisper
@@ -23,6 +25,8 @@ services:
     build:
       context: ..
       dockerfile: servers/gigaam-server/Dockerfile.cpu
+      args:
+        CORPORATE_CA_B64: ${CORPORATE_CA_B64:-}
     ports: ["9411:9411"]
     environment:
       GIGAAM_MODEL: ${GIGAAM_MODEL:-gigaam-v3-e2e-rnnt}
@@ -36,6 +40,8 @@ services:
     build:
       context: ..
       dockerfile: servers/pyannote-server/Dockerfile.cpu
+      args:
+        CORPORATE_CA_B64: ${CORPORATE_CA_B64:-}
     ports: ["9412:9412"]
     environment:
       HF_TOKEN: ${HF_TOKEN:-}
@@ -49,6 +55,8 @@ services:
     build:
       context: ..
       dockerfile: pipelines/diarize-transcribe/Dockerfile
+      args:
+        CORPORATE_CA_B64: ${CORPORATE_CA_B64:-}
     ports: ["9413:9413"]
     environment:
       PYANNOTE_URL: http://pyannote-server:9412
@@ -65,6 +73,8 @@ services:
     build:
       context: ..
       dockerfile: gateway/stt-gateway/Dockerfile
+      args:
+        CORPORATE_CA_B64: ${CORPORATE_CA_B64:-}
     ports: ["9400:9400"]
     environment:
       WHISPER_URL: http://whisper-server:9410

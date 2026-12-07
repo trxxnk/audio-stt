@@ -9,6 +9,8 @@ services:
     build:
       context: ..
       dockerfile: servers/whisper-server/Dockerfile.cuda
+      args:
+        CORPORATE_CA_B64: ${CORPORATE_CA_B64:-}
     gpus: all
     ports: ["9410:9410"]
     environment:
@@ -25,6 +27,8 @@ services:
     build:
       context: ..
       dockerfile: servers/gigaam-server/Dockerfile.cuda
+      args:
+        CORPORATE_CA_B64: ${CORPORATE_CA_B64:-}
     gpus: all
     ports: ["9411:9411"]
     environment:
@@ -40,6 +44,8 @@ services:
     build:
       context: ..
       dockerfile: servers/pyannote-server/Dockerfile.cuda
+      args:
+        CORPORATE_CA_B64: ${CORPORATE_CA_B64:-}
     gpus: all
     ports: ["9412:9412"]
     environment:
@@ -55,6 +61,8 @@ services:
     build:
       context: ..
       dockerfile: pipelines/diarize-transcribe/Dockerfile
+      args:
+        CORPORATE_CA_B64: ${CORPORATE_CA_B64:-}
     ports: ["9413:9413"]
     environment:
       PYANNOTE_URL: http://pyannote-server:9412
@@ -71,6 +79,8 @@ services:
     build:
       context: ..
       dockerfile: gateway/stt-gateway/Dockerfile
+      args:
+        CORPORATE_CA_B64: ${CORPORATE_CA_B64:-}
     ports: ["9400:9400"]
     environment:
       WHISPER_URL: http://whisper-server:9410

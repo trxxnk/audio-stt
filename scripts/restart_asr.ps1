@@ -8,6 +8,15 @@ Get-Content "$root\.env" | ForEach-Object {
 }
 $env:PYTHONPATH = "$root\packages\stt_common"
 $env:HF_HUB_DISABLE_XET = "1"
+foreach ($lib in @(
+    "D:\mycode\qwen3-tts-studio\.venv\Lib\site-packages\torch\lib",
+    "D:\mycode\f5-tts-misha2410\.venv\Lib\site-packages\torch\lib"
+)) {
+    if (Test-Path (Join-Path $lib "cudnn64_9.dll")) {
+        $env:PATH = "$lib;$env:PATH"
+        break
+    }
+}
 $env:HF_HUB_ENABLE_HF_TRANSFER = "0"
 $py = "$root\.venv\Scripts\python.exe"
 $log = "$root\.logs"

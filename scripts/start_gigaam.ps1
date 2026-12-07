@@ -9,6 +9,16 @@ Get-Content "$root\.env" | ForEach-Object {
 $env:PYTHONPATH = "$root\packages\stt_common"
 $env:HF_HUB_DISABLE_XET = "1"
 $env:GIGAAM_GPU = "auto"
+# onnxruntime CUDA EP needs cuDNN 9. The STT venv torch is CPU-only; borrow the DLL from a CUDA torch install.
+foreach ($lib in @(
+    "D:\mycode\qwen3-tts-studio\.venv\Lib\site-packages\torch\lib",
+    "D:\mycode\f5-tts-misha2410\.venv\Lib\site-packages\torch\lib"
+)) {
+    if (Test-Path (Join-Path $lib "cudnn64_9.dll")) {
+        $env:PATH = "$lib;$env:PATH"
+        break
+    }
+}
 $py = "$root\.venv\Scripts\python.exe"
 $log = "$root\.logs"
 New-Item -ItemType Directory -Force -Path $log | Out-Null

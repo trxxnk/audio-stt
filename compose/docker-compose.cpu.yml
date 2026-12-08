@@ -17,6 +17,7 @@ services:
       WHISPER_MODEL_SIZE: ${WHISPER_MODEL_SIZE:-large-v3}
       WHISPER_DEVICE: cpu
       WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
+      PRELOAD: "false"
     volumes:
       - ../models/whisper:/models/whisper
 
@@ -32,6 +33,7 @@ services:
       GIGAAM_MODEL: ${GIGAAM_MODEL:-gigaam-v3-e2e-rnnt}
       GIGAAM_MODEL_PATH: /models/gigaam
       GIGAAM_GPU: "off"
+      PRELOAD: "false"
     volumes:
       - ../models/gigaam:/models/gigaam
 
@@ -47,6 +49,7 @@ services:
       HF_TOKEN: ${HF_TOKEN:-}
       PYANNOTE_PIPELINE: ${PYANNOTE_PIPELINE:-pyannote/speaker-diarization-community-1}
       PYANNOTE_MODEL_PATH: /models/pyannote/speaker-diarization-community-1
+      PRELOAD: "false"
     volumes:
       - ../models/pyannote:/models/pyannote
 
@@ -63,6 +66,7 @@ services:
       WHISPER_URL: http://whisper-server:9410
       GIGAAM_URL: http://gigaam-server:9411
       PIPELINE_STRATEGY: ${PIPELINE_STRATEGY:-align}
+      RES_OPTIONS: "timeout:1 attempts:1"
     depends_on:
       - whisper-server
       - gigaam-server
@@ -79,8 +83,10 @@ services:
     environment:
       WHISPER_URL: http://whisper-server:9410
       GIGAAM_URL: http://gigaam-server:9411
+      PYANNOTE_URL: http://pyannote-server:9412
       PIPELINE_URL: http://diarize-transcribe:9413
       STRICT: ${STRICT:-true}
+      RES_OPTIONS: "timeout:1 attempts:1"
     depends_on:
       - whisper-server
       - gigaam-server

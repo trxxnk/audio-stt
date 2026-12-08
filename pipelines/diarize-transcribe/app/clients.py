@@ -5,6 +5,23 @@ from typing import Any
 import httpx
 
 from app import config
+from stt_common.errors import ModelNotLoaded
+
+
+def _raise_for_upstream(response: httpx.Response, who: str) -> None:
+    if response.status_code < 400:
+        return
+    code = ""
+    try:
+        payload = response.json()
+        err = payload.get("error") if isinstance(payload, dict) else None
+        if isinstance(err, dict):
+            code = str(err.get("code") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    if response.status_code == 409 and code == "model_not_loaded":
+        raise ModelNotLoaded(f"{who} model is not loaded")
+    raise RuntimeError(f"{who} {response.status_code}: {response.text[:400]}")
 
 
 async def diarize(
@@ -19,8 +36,7 @@ async def diarize(
     files = {"file": (filename, raw, content_type or "application/octet-stream")}
     data = {"speaker_count": str(speaker_count)}
     r = await client.post(url, files=files, data=data)
-    if r.status_code >= 400:
-        raise RuntimeError(f"pyannote {r.status_code}: {r.text[:400]}")
+    _raise_for_upstream(r, "pyannote")
     return r.json()
 
 
@@ -48,8 +64,7 @@ async def transcribe(
     if timestamp_granularities:
         data["timestamp_granularities"] = ",".join(timestamp_granularities)
     r = await client.post(url, files=files, data=data)
-    if r.status_code >= 400:
-        raise RuntimeError(f"asr {r.status_code}: {r.text[:400]}")
+    _raise_for_upstream(r, "asr")
     if response_format == "text":
         return {"text": r.text}
     return r.json()

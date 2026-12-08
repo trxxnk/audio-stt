@@ -37,6 +37,10 @@ def api_error(
     )
 
 
+class ModelNotLoaded(RuntimeError):
+    """Weights are not in memory. HTTP maps this to 409 model_not_loaded."""
+
+
 def raise_api_error(
     status: int,
     message: str,

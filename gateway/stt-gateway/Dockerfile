@@ -16,6 +16,7 @@ COPY gateway/stt-gateway/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
 COPY gateway/stt-gateway/app /app/app
+COPY gateway/stt-gateway/demo /app/demo
 
 ENV HOST=0.0.0.0 PORT=9400
 EXPOSE 9400

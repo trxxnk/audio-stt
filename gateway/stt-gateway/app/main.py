@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from urllib.parse import unquote
 
@@ -7,7 +8,8 @@ from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.responses import JSONResponse
 
 from app import config
-from app.catalog import MODELS, get_model
+from app.catalog import get_model
+from app.lifecycle import build_public_models, perform, public_model_by_id
 from app.proxy import forward_transcription, probe
 from app.validate import validate_request
 from stt_common.errors import api_error
@@ -17,11 +19,10 @@ app = FastAPI(title="stt-gateway", version=config.VERSION)
 
 @app.get("/health")
 async def health() -> dict[str, Any]:
-    ups = {
-        "whisper": await probe(config.WHISPER_URL),
-        "gigaam": await probe(config.GIGAAM_URL),
-        "pipeline": await probe(config.PIPELINE_URL),
-    }
+    names = ("whisper", "gigaam", "pipeline")
+    urls = (config.WHISPER_URL, config.GIGAAM_URL, config.PIPELINE_URL)
+    results = await asyncio.gather(*(probe(url) for url in urls))
+    ups = dict(zip(names, results, strict=True))
     if all(v == "ok" for v in ups.values()):
         status = "ok"
     elif any(v == "ok" for v in ups.values()):
@@ -31,21 +32,27 @@ async def health() -> dict[str, Any]:
     return {"status": status, "version": config.VERSION, "upstreams": ups}
 
 
+@app.post("/v1/models/{model_id:path}/load")
+async def load_model(model_id: str) -> Any:
+    return await perform(unquote(model_id), "load")
+
+
+@app.post("/v1/models/{model_id:path}/unload")
+async def unload_model(model_id: str) -> Any:
+    return await perform(unquote(model_id), "unload")
+
+
 @app.get("/v1/models")
-def list_models() -> dict[str, Any]:
-    public = []
-    for m in MODELS:
-        item = {k: v for k, v in m.items() if k not in ("backend", "pipeline_asr", "default_strategy")}
-        public.append(item)
-    return {"object": "list", "data": public}
+async def list_models() -> dict[str, Any]:
+    return {"object": "list", "data": await build_public_models()}
 
 
 @app.get("/v1/models/{model_id:path}")
-def get_one_model(model_id: str) -> Any:
-    m = get_model(unquote(model_id))
-    if m is None:
-        return api_error(404, f"Model not found: {model_id}", code="model_not_found")
-    return {k: v for k, v in m.items() if k not in ("backend", "pipeline_asr", "default_strategy")}
+async def get_one_model(model_id: str) -> Any:
+    found = await public_model_by_id(unquote(model_id))
+    if found is None:
+        return api_error(404, f"Model not found: {model_id}", code="model_not_found", param="model")
+    return found
 
 
 @app.post("/v1/audio/transcriptions")
@@ -103,6 +110,23 @@ async def transcriptions(
         file.content_type or "application/octet-stream",
         fields,
     )
+
+
+def _mount_ui() -> None:
+    """HF-style stand on the same port. Colleagues open /ui without the hub."""
+    import os
+
+    if os.getenv("STT_UI", "1").lower() in ("0", "false", "no", "off"):
+        return
+    try:
+        import gradio as gr
+        from demo.app import demo
+    except ImportError:
+        return
+    gr.mount_gradio_app(app, demo, path="/ui")
+
+
+_mount_ui()
 
 
 if __name__ == "__main__":

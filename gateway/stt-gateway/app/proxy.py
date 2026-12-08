@@ -98,9 +98,13 @@ async def forward_transcription(
         return {"text": r.text, "model": model["id"]}
 
 
-async def probe(url: str) -> str:
+async def probe(url: str, timeout: float = 0.4) -> str:
+    """Short on purpose: the hub drops /health probes after about 1.2 s.
+
+    A stopped sibling must not hold this call until its own DNS timeout.
+    """
     try:
-        async with httpx.AsyncClient(timeout=2.5) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             r = await client.get(f"{url.rstrip('/')}/health")
             return "ok" if r.status_code < 400 else "error"
     except Exception:  # noqa: BLE001

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import gc
 import os
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,6 +11,8 @@ from typing import Any
 
 from app import config
 from stt_common.audio import load_audio_16k_mono, write_wav_16k_mono
+from stt_common.errors import ModelNotLoaded
+from stt_common.lifecycle import empty_cuda_cache
 from stt_common.paths import ensure_dir
 
 
@@ -54,12 +58,36 @@ def ensure_pyannote_weights(path: Path, repo_id: str, token: str | None) -> Path
     return path
 
 
+def configured_device() -> str:
+    """Container env wins. Torch is only the fallback when PYANNOTE_DEVICE is unset."""
+    explicit = config.DEVICE
+    if explicit == "cpu":
+        return "cpu"
+    if explicit == "cuda" or explicit.startswith("cuda:"):
+        return "cuda" if explicit == "cuda" else explicit
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return "cuda"
+    except Exception:  # noqa: BLE001
+        pass
+    return "cpu"
+
+
 class PyannoteEngine:
     def __init__(self) -> None:
         self._pipeline = None
+        self.infer_lock = threading.Lock()
+        self.device = configured_device()
         self.model_path = str(config.MODEL_PATH)
 
+    def is_loaded(self) -> bool:
+        return self._pipeline is not None
+
     def load(self) -> None:
+        if self._pipeline is not None:
+            return
         from pyannote.audio import Pipeline
 
         path = ensure_pyannote_weights(
@@ -86,14 +114,22 @@ class PyannoteEngine:
                 token=config.HF_TOKEN,
                 cache_dir=str(path.parent),
             )
-        try:
-            import torch
+        if str(self.device).startswith("cuda"):
+            try:
+                import torch
 
-            if torch.cuda.is_available():
-                self._pipeline.to(torch.device("cuda"))
-        except Exception as ex:  # noqa: BLE001
-            print(f"[warn] CUDA move skipped: {ex}")
+                self._pipeline.to(torch.device(self.device))
+            except Exception as ex:  # noqa: BLE001
+                print(f"[warn] CUDA move skipped: {ex}")
+                self.device = "cpu"
         print(f"[*] pyannote ready in {time.perf_counter() - t0:.1f}s")
+
+    def release(self) -> None:
+        """Drop the pipeline reference. Caller holds infer_lock."""
+        self._pipeline = None
+        gc.collect()
+        if str(self.device).startswith("cuda"):
+            empty_cuda_cache()
 
     def diarize(
         self,
@@ -102,7 +138,18 @@ class PyannoteEngine:
         *,
         speaker_count: str | int = "auto",
     ) -> DiarizeResult:
-        assert self._pipeline is not None
+        with self.infer_lock:
+            if self._pipeline is None:
+                raise ModelNotLoaded(config.MODEL_ID)
+            return self._diarize_loaded(raw, filename, speaker_count=speaker_count)
+
+    def _diarize_loaded(
+        self,
+        raw: bytes,
+        filename: str,
+        *,
+        speaker_count: str | int = "auto",
+    ) -> DiarizeResult:
         audio, duration = load_audio_16k_mono(raw, filename)
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
             tmp_path = tmp.name

@@ -24,3 +24,5 @@ DEFAULT_LANGUAGE = env("WHISPER_LANGUAGE", "ru")
 HOST = env("HOST", "0.0.0.0")
 PORT = int(env("PORT", "9410") or "9410")
 MODEL_ID = env("MODEL_ID", "whisper-large-v3")
+# Weights stay out of memory until POST /v1/models/{id}/load unless this is set.
+PRELOAD = env("PRELOAD", "false").lower() not in ("0", "false", "no", "off", "")

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import gc
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -7,6 +9,8 @@ from typing import Any
 
 from app import config
 from stt_common.audio import SAMPLE_RATE, load_audio_16k_mono
+from stt_common.errors import ModelNotLoaded
+from stt_common.lifecycle import empty_cuda_cache
 from stt_common.paths import ensure_dir
 
 _REQUIRED = ("model.bin", "config.json", "tokenizer.json")
@@ -53,42 +57,41 @@ def ensure_whisper_weights(path: Path, model_size: str) -> Path:
 
 
 def _pick_device_and_compute() -> tuple[str, str]:
+    """Trust WHISPER_DEVICE. Counting CUDA devices here initializes the driver."""
     device = config.DEVICE
     compute = config.COMPUTE_TYPE
-
-    cuda_ok = False
-    if device in ("auto", "cuda"):
+    if device == "auto":
+        cuda_ok = False
         try:
             import ctranslate2
 
             cuda_ok = ctranslate2.get_cuda_device_count() > 0
         except Exception:  # noqa: BLE001
             cuda_ok = False
-
-    if device == "auto":
         device = "cuda" if cuda_ok else "cpu"
-    elif device == "cuda" and not cuda_ok:
-        print("[warn] WHISPER_DEVICE=cuda but CUDA unavailable; using cpu")
-        device = "cpu"
-
     if compute == "auto":
-        compute = "float16" if device == "cuda" else "int8"
+        compute = "float16" if str(device).startswith("cuda") else "int8"
     return device, compute
 
 
 class WhisperEngine:
     def __init__(self) -> None:
         self._model = None
-        self.device = "cpu"
-        self.compute_type = "int8"
+        self.infer_lock = threading.Lock()
+        # Device is fixed for the life of the process (WHISPER_DEVICE / image).
+        self.device, self.compute_type = _pick_device_and_compute()
         self.model_path = str(config.MODEL_PATH)
 
+    def is_loaded(self) -> bool:
+        return self._model is not None
+
     def load(self) -> None:
+        if self._model is not None:
+            return
         from faster_whisper import WhisperModel
 
         path = ensure_whisper_weights(Path(config.MODEL_PATH), config.MODEL_SIZE)
         self.model_path = str(path)
-        self.device, self.compute_type = _pick_device_and_compute()
 
         print(f"[*] Loading Whisper from {path} ({self.device}/{self.compute_type})")
         t0 = time.perf_counter()
@@ -98,6 +101,13 @@ class WhisperEngine:
             compute_type=self.compute_type,
         )
         print(f"[*] Whisper ready in {time.perf_counter() - t0:.1f}s")
+
+    def release(self) -> None:
+        """Drop the weight reference. Caller holds infer_lock."""
+        self._model = None
+        gc.collect()
+        if str(self.device).startswith("cuda"):
+            empty_cuda_cache()
 
     def transcribe(
         self,
@@ -109,7 +119,28 @@ class WhisperEngine:
         vad_filter: bool,
         word_timestamps: bool,
     ) -> TranscribeResult:
-        assert self._model is not None
+        with self.infer_lock:
+            if self._model is None:
+                raise ModelNotLoaded(config.MODEL_ID)
+            return self._transcribe_loaded(
+                raw,
+                filename,
+                language=language,
+                temperature=temperature,
+                vad_filter=vad_filter,
+                word_timestamps=word_timestamps,
+            )
+
+    def _transcribe_loaded(
+        self,
+        raw: bytes,
+        filename: str,
+        *,
+        language: str | None,
+        temperature: float | None,
+        vad_filter: bool,
+        word_timestamps: bool,
+    ) -> TranscribeResult:
         # Decode ourselves: PyAV 19 on some platforms rejects faster-whisper's
         # av.open(..., metadata_errors=...) kwarg.
         audio, duration = load_audio_16k_mono(raw, filename)

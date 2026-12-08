@@ -1,7 +1,189 @@
-# Default = CPU. For CUDA use docker-compose.cuda.yml
+# One project, two device variants. CPU and CUDA are different images and
+# different containers; they share host ports and DNS aliases so only one
+# variant of each model server may be running.
 #
-#   docker compose -f compose/docker-compose.yml --env-file .env up --build
-#   docker compose -f compose/docker-compose.cuda.yml --env-file .env up --build
+# A bare `up` starts only services without a profile (gateway + pipeline)
+# and does not bind 9410/9411/9412 twice.
+#
+#   docker compose -f compose/docker-compose.yml --profile cpu up whisper-cpu gigaam-cpu pyannote-cpu
+#   docker compose -f compose/docker-compose.yml up whisper-cuda
+#
+# Full single-device stacks remain docker-compose.cpu.yml and docker-compose.cuda.yml.
 
-include:
-  - path: docker-compose.cpu.yml
+name: audio-stt
+
+networks:
+  stt:
+    name: audio-stt
+
+services:
+  whisper-cuda:
+    profiles: ["gpu"]
+    image: audio-stt/whisper-server:cuda
+    build:
+      context: ..
+      dockerfile: servers/whisper-server/Dockerfile.cuda
+      args:
+        CORPORATE_CA_B64: ${CORPORATE_CA_B64:-}
+    gpus: all
+    ports: ["9410:9410"]
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      WHISPER_MODEL_PATH: /models/whisper
+      WHISPER_MODEL_SIZE: ${WHISPER_MODEL_SIZE:-large-v3}
+      WHISPER_DEVICE: cuda
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-float16}
+      PRELOAD: "false"
+    volumes:
+      - ../models/whisper:/models/whisper
+    networks:
+      stt:
+        aliases:
+          - whisper-server
+
+  whisper-cpu:
+    profiles: ["cpu"]
+    image: audio-stt/whisper-server:cpu
+    build:
+      context: ..
+      dockerfile: servers/whisper-server/Dockerfile.cpu
+      args:
+        CORPORATE_CA_B64: ${CORPORATE_CA_B64:-}
+    ports: ["9410:9410"]
+    environment:
+      WHISPER_MODEL_PATH: /models/whisper
+      WHISPER_MODEL_SIZE: ${WHISPER_MODEL_SIZE:-large-v3}
+      WHISPER_DEVICE: cpu
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
+      PRELOAD: "false"
+    volumes:
+      - ../models/whisper:/models/whisper
+    networks:
+      stt:
+        aliases:
+          - whisper-server
+
+  gigaam-cuda:
+    profiles: ["gpu"]
+    image: audio-stt/gigaam-server:cuda
+    build:
+      context: ..
+      dockerfile: servers/gigaam-server/Dockerfile.cuda
+      args:
+        CORPORATE_CA_B64: ${CORPORATE_CA_B64:-}
+    gpus: all
+    ports: ["9411:9411"]
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      GIGAAM_MODEL: ${GIGAAM_MODEL:-gigaam-v3-e2e-rnnt}
+      GIGAAM_MODEL_PATH: /models/gigaam
+      GIGAAM_GPU: "on"
+      PRELOAD: "false"
+    volumes:
+      - ../models/gigaam:/models/gigaam
+    networks:
+      stt:
+        aliases:
+          - gigaam-server
+
+  gigaam-cpu:
+    profiles: ["cpu"]
+    image: audio-stt/gigaam-server:cpu
+    build:
+      context: ..
+      dockerfile: servers/gigaam-server/Dockerfile.cpu
+      args:
+        CORPORATE_CA_B64: ${CORPORATE_CA_B64:-}
+    ports: ["9411:9411"]
+    environment:
+      GIGAAM_MODEL: ${GIGAAM_MODEL:-gigaam-v3-e2e-rnnt}
+      GIGAAM_MODEL_PATH: /models/gigaam
+      GIGAAM_GPU: "off"
+      PRELOAD: "false"
+    volumes:
+      - ../models/gigaam:/models/gigaam
+    networks:
+      stt:
+        aliases:
+          - gigaam-server
+
+  pyannote-cuda:
+    profiles: ["gpu"]
+    image: audio-stt/pyannote-server:cuda
+    build:
+      context: ..
+      dockerfile: servers/pyannote-server/Dockerfile.cuda
+      args:
+        CORPORATE_CA_B64: ${CORPORATE_CA_B64:-}
+    gpus: all
+    ports: ["9412:9412"]
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      HF_TOKEN: ${HF_TOKEN:-}
+      PYANNOTE_PIPELINE: ${PYANNOTE_PIPELINE:-pyannote/speaker-diarization-community-1}
+      PYANNOTE_MODEL_PATH: /models/pyannote/speaker-diarization-community-1
+      PYANNOTE_DEVICE: cuda
+      PRELOAD: "false"
+    volumes:
+      - ../models/pyannote:/models/pyannote
+    networks:
+      stt:
+        aliases:
+          - pyannote-server
+
+  pyannote-cpu:
+    profiles: ["cpu"]
+    image: audio-stt/pyannote-server:cpu
+    build:
+      context: ..
+      dockerfile: servers/pyannote-server/Dockerfile.cpu
+      args:
+        CORPORATE_CA_B64: ${CORPORATE_CA_B64:-}
+    ports: ["9412:9412"]
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}
+      PYANNOTE_PIPELINE: ${PYANNOTE_PIPELINE:-pyannote/speaker-diarization-community-1}
+      PYANNOTE_MODEL_PATH: /models/pyannote/speaker-diarization-community-1
+      PYANNOTE_DEVICE: cpu
+      PRELOAD: "false"
+    volumes:
+      - ../models/pyannote:/models/pyannote
+    networks:
+      stt:
+        aliases:
+          - pyannote-server
+
+  diarize-transcribe:
+    image: audio-stt/diarize-transcribe:cpu
+    build:
+      context: ..
+      dockerfile: pipelines/diarize-transcribe/Dockerfile
+      args:
+        CORPORATE_CA_B64: ${CORPORATE_CA_B64:-}
+    ports: ["9413:9413"]
+    environment:
+      PYANNOTE_URL: http://pyannote-server:9412
+      WHISPER_URL: http://whisper-server:9410
+      GIGAAM_URL: http://gigaam-server:9411
+      PIPELINE_STRATEGY: ${PIPELINE_STRATEGY:-align}
+      RES_OPTIONS: "timeout:1 attempts:1"
+    networks:
+      - stt
+
+  stt-gateway:
+    image: audio-stt/stt-gateway:cpu
+    build:
+      context: ..
+      dockerfile: gateway/stt-gateway/Dockerfile
+      args:
+        CORPORATE_CA_B64: ${CORPORATE_CA_B64:-}
+    ports: ["9400:9400"]
+    environment:
+      WHISPER_URL: http://whisper-server:9410
+      GIGAAM_URL: http://gigaam-server:9411
+      PYANNOTE_URL: http://pyannote-server:9412
+      PIPELINE_URL: http://diarize-transcribe:9413
+      STRICT: ${STRICT:-true}
+      RES_OPTIONS: "timeout:1 attempts:1"
+    networks:
+      - stt

@@ -11,15 +11,21 @@ Gateway и `diarize-transcribe` — всегда CPU (только HTTP-орке
 
 ## Docker Compose
 
-```bash
-# CPU (default)
-docker compose -f compose/docker-compose.cpu.yml --env-file .env up --build
-# или
-docker compose -f compose/docker-compose.yml --env-file .env up --build
+Один проект `audio-stt`. CPU и CUDA — разные сервисы (`whisper-cpu` / `whisper-cuda` и так же gigaam, pyannote), один порт и общий DNS-алиас (`whisper-server`, …). Голый `up` поднимает только gateway и pipeline.
 
-# CUDA (нужен NVIDIA Container Toolkit)
+```bash
+# Весь CPU-стек (ярлык)
+docker compose -f compose/docker-compose.cpu.yml --env-file .env up --build
+
+# Весь CUDA-стек (ярлык, нужен NVIDIA Container Toolkit)
 docker compose -f compose/docker-compose.cuda.yml --env-file .env up --build
+
+# Явно один вариант из общего файла
+docker compose -f compose/docker-compose.yml --profile cpu up whisper-cpu gigaam-cpu pyannote-cpu
+docker compose -f compose/docker-compose.yml up whisper-cuda
 ```
+
+Веса не грузятся при старте контейнера (`PRELOAD=false`). Загрузка — `POST /v1/models/{id}/load` с пустым телом.
 
 ## Локальный venv
 
@@ -46,4 +52,6 @@ pip install -r servers\pyannote-server\requirements.cpu.txt
 |--------|-----------|------------|
 | whisper | `WHISPER_DEVICE=cpu`, `int8` | `cuda`, `float16` |
 | gigaam | `GIGAAM_GPU=off` | `GIGAAM_GPU=on` |
-| pyannote | torch CPU | torch cu124 |
+| pyannote | torch CPU | torch cu124 + GPU в контейнере |
+
+Устройство задаёт образ и env контейнера. `load` его не меняет. `GET /v1/models` → `status.device` (`cpu`, `cuda` или `cuda:0`).

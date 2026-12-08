@@ -56,7 +56,13 @@ CPU/CUDA образы: [`docs/RUNTIME.md`](docs/RUNTIME.md).
 ```bash
 docker compose -f compose/docker-compose.cpu.yml --env-file .env up --build
 docker compose -f compose/docker-compose.cuda.yml --env-file .env up --build
+# общий файл: профили cpu/gpu, алиасы whisper-server / gigaam-server / pyannote-server
+docker compose -f compose/docker-compose.yml --profile cpu up whisper-cpu gigaam-cpu pyannote-cpu
 ```
+
+Веса model-server'ов грузятся и выгружаются через `POST /v1/models/{id}/load|unload` (пустое тело). `diarize-transcribe` своих весов не имеет.
+
+Маршруты живут в `servers/*`, не в шлюзе. Шлюз их только проксирует. Правка контракта — оба слоя и пересборка их образов (`:cpu` и `:cuda`) вместе. Файл в git при старом теге на порту — контракт не сделан. Проверка и таблица «кто реализует» — в [`../ai-hub/docs/MODEL_LIFECYCLE_CONTRACT.md`](../ai-hub/docs/MODEL_LIFECYCLE_CONTRACT.md).
 
 Теги: `audio-stt/<svc>:cpu|cuda`. Gateway и pipeline — всегда CPU-образы.
 

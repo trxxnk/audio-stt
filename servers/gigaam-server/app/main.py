@@ -7,14 +7,17 @@ from fastapi.responses import PlainTextResponse
 
 from app import config
 from app.engine import engine
-from stt_common.errors import api_error
+from stt_common.errors import ModelNotLoaded, api_error
+from stt_common.lifecycle import WeightSlot, cuda_reserved_mb, mount_lifecycle, unavailable_response
 
 app = FastAPI(title="gigaam-server", version="0.1.0")
+slot = WeightSlot(model_id=config.MODEL_ID, owned_by="gigaam-server", engine=engine)
 
 
 @app.on_event("startup")
 def _startup() -> None:
-    engine.load()
+    if config.PRELOAD:
+        slot.load_blocking()
 
 
 @app.get("/health")
@@ -28,7 +31,11 @@ def health() -> dict[str, Any]:
         "model_id": config.MODEL_ID,
         "model_path": engine.model_path,
         "providers": engine.providers,
+        "vram_mb": cuda_reserved_mb(),
     }
+
+
+mount_lifecycle(app, slot)
 
 
 @app.post("/v1/audio/transcriptions")
@@ -53,8 +60,19 @@ async def transcriptions(
             param="response_format",
         )
 
+    blocked = unavailable_response(slot, model)
+    if blocked is not None:
+        return blocked
+
     try:
         result = engine.transcribe(raw, file.filename or "audio.bin")
+    except ModelNotLoaded:
+        return api_error(
+            409,
+            "Model is not loaded",
+            code="model_not_loaded",
+            param="model",
+        )
     except Exception as exc:  # noqa: BLE001
         return api_error(
             500,

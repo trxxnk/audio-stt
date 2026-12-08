@@ -127,6 +127,8 @@ Base URL (пример): `http://<host>:9400`
 
 Тот же объект, что элемент `data[]`, либо 404.
 
+У каждой модели в каталоге есть `status`: `value` (`unloaded|loading|loaded|unloading|error`), `started_at`, `ready_at`, `error`, `device`. У композитов (`*+pyannote`) ещё `components[]` со статусом ASR и `pyannote-diarization`. Контракт load/unload — `ai-hub/docs/MODEL_LIFECYCLE_CONTRACT.md`. Тело `POST /v1/models/{id}/load|unload` пустое. Незагруженная модель на транскрибации отвечает **409** `model_not_loaded`.
+
 ---
 
 ## 4. `POST /v1/audio/transcriptions`

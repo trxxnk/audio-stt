@@ -20,3 +20,4 @@ python demo/app.py
 ```
 
 Env: `STT_GATEWAY_URL`, `STT_DEMO_PORT` (default 9420).
+В Docker та же страница на шлюзе: http://127.0.0.1:9400/ui (`STT_UI=0` выключает).

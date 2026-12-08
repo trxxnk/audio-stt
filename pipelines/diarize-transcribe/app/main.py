@@ -7,7 +7,7 @@ from fastapi import FastAPI, File, Form, UploadFile
 
 from app import config
 from app.pipeline import run_pipeline
-from stt_common.errors import api_error
+from stt_common.errors import ModelNotLoaded, api_error
 from stt_common.forms import parse_bool, parse_int_or_auto, parse_list
 
 app = FastAPI(title="diarize-transcribe", version="0.1.0")
@@ -81,6 +81,13 @@ async def transcriptions(
             speaker_count=parse_int_or_auto(speaker_count, "auto"),
             strategy=strategy,
             want_words=want_words,
+        )
+    except ModelNotLoaded:
+        return api_error(
+            409,
+            "Model is not loaded",
+            code="model_not_loaded",
+            param="model",
         )
     except Exception as exc:  # noqa: BLE001
         return api_error(

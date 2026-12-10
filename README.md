@@ -2,6 +2,10 @@
 
 Monorepo локального STT-стека: отдельные model-сервисы + пайплайн diarize+ASR + **stt-gateway**.
 
+## Вместе с audio-tts и AI Hub
+
+`audio-stt`, [`../audio-tts`](../audio-tts) и [`../ai-hub`](../ai-hub) — один продукт. Удачное решение этого стека переносится в TTS (и обратно), когда оно там уместно. Контракт [`docs/STT_CONTRACT_v0.1.md`](docs/STT_CONTRACT_v0.1.md) и контракт lifecycle в хабе обновляются в том же изменении. Хаб вызывает транскрибацию через gateway `:9400` и `ai-hub/backend/app/adapters/stt.py`. Для агентов — [`AGENTS.md`](AGENTS.md).
+
 ```
 audio-stt/
   docs/STT_CONTRACT_v0.1.md

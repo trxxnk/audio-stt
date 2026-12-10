@@ -6,6 +6,8 @@
 **Scope v0.1:** file / URL / base64 → текст (+ сегменты, слова, diarize).  
 **Вне scope:** realtime WebSocket, summarization/sentiment, DOCX-экспорт (это хаб).
 
+Соседние репозитории развиваются вместе с этим: [`../../audio-tts`](../../audio-tts) (тот же каркас gateway + model servers) и [`../../ai-hub`](../../ai-hub) (продуктовый клиент). Общий приём — lifecycle, форма ошибок, health, capabilities, образы cpu/cuda — переносится в TTS и фиксируется здесь и в [`../../ai-hub/docs/MODEL_LIFECYCLE_CONTRACT.md`](../../ai-hub/docs/MODEL_LIFECYCLE_CONTRACT.md). Хаб вызывает только то, что описано в этом контракте и отдаёт `stt-gateway` (`backend/app/adapters/stt.py`, страницы Транскрибация и Монитор).
+
 Base URL (пример): `http://<host>:9400`
 
 Префикс путей: `/v1` (как OpenAI SDK `base_url=.../v1`).

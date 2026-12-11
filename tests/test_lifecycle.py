@@ -175,3 +175,11 @@ def test_unload_during_load_ends_unloaded() -> None:
         row = _wait(client, "whisper-large-v3", "unloaded")
         assert row["status"]["device"] == "cpu"
         assert engine.loaded is False
+
+
+def load_tests(loader, tests, pattern):
+    import sys
+
+    import tests as tests_pkg
+
+    return tests_pkg.load_function_tests(loader, tests, pattern, sys.modules[__name__])

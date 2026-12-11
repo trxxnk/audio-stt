@@ -74,6 +74,14 @@ pip install -e packages\stt_common
 | `whisper-large-v3+pyannote` | diarize-transcribe (align) |
 | `gigaam-v3-e2e-rnnt+pyannote` | diarize-transcribe (crop) |
 
+## Демо-стенд
+
+Gradio-стенд смотрит только в gateway и берёт поля из `GET /v1/models`. В процессе шлюза страница на http://127.0.0.1:9400/ui (`STT_UI=0` выключает). Отдельный процесс: `python gateway/stt-gateway/demo/app.py` → http://127.0.0.1:9420.
+
+**Transcribe** выгружает чужую семью весов и загружает выбранную модель публичными `load` / `unload`, затем вызывает `POST /v1/audio/transcriptions`. Внутри маршрута транскрибации автозагрузки нет. «Use via API» описывает клиент Gradio, не контракт шлюза.
+
+В Status при переключении весов отображается прогресс, а при распознавании — анимация и прошедшее время. Процент и прогноз времени загрузки приблизительные, а не реальные измерения модели.
+
 ## Порты
 
 | Сервис | Порт |
@@ -83,3 +91,4 @@ pip install -e packages\stt_common
 | gigaam-server | 9411 |
 | pyannote-server | 9412 |
 | diarize-transcribe | 9413 |
+| stt demo (Gradio) | 9420 |

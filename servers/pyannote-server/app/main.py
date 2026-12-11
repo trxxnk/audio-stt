@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+# Before torch / pyannote. Python 3.11.0rc1 lacks sys.get_int_max_str_digits.
+import app.compat  # noqa: F401
+
 from typing import Any
 
 from fastapi import FastAPI, File, Form, UploadFile

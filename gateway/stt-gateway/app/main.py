@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import unquote
 
@@ -9,12 +10,20 @@ from fastapi.responses import JSONResponse
 
 from app import config
 from app.catalog import get_model
-from app.lifecycle import build_public_models, perform, public_model_by_id
+from app.lifecycle import build_public_models, perform, public_model_by_id, reconcile_orphans
 from app.proxy import forward_transcription, probe
 from app.validate import validate_request
 from stt_common.errors import api_error
 
-app = FastAPI(title="stt-gateway", version=config.VERSION)
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    # Holds do not survive a restart. Anything still resident is an orphan.
+    await reconcile_orphans()
+    yield
+
+
+app = FastAPI(title="stt-gateway", version=config.VERSION, lifespan=_lifespan)
 
 
 @app.get("/health")
@@ -119,11 +128,20 @@ def _mount_ui() -> None:
     if os.getenv("STT_UI", "1").lower() in ("0", "false", "no", "off"):
         return
     try:
+        import tempfile
+
         import gradio as gr
-        from demo.app import demo
+        from demo.app import DEMO_CSS, MIC_HEAD, demo
     except ImportError:
         return
-    gr.mount_gradio_app(app, demo, path="/ui")
+    gr.mount_gradio_app(
+        app,
+        demo,
+        path="/ui",
+        allowed_paths=[tempfile.gettempdir()],
+        css=DEMO_CSS,
+        head=MIC_HEAD,
+    )
 
 
 _mount_ui()

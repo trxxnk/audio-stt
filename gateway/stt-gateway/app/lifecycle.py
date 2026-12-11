@@ -1,8 +1,11 @@
 """Gateway side of the model lifecycle contract.
 
-Hub talks only to this process. Plain models are proxied to the model server
-that owns the weights. Composite models load and unload their components
-(ASR + pyannote). diarize-transcribe has no weights and is never a load target.
+Hub talks only to this process and does not understand shared weights. Each
+catalog row has a hold. Load adds that hold and starts only the weight piles
+that are not already resident. Unload drops the hold and frees a pile only
+when no remaining hold still needs it. A pile left in memory with no hold
+is an orphan and is unloaded. diarize-transcribe has no weights and is never
+a load target.
 """
 
 from __future__ import annotations
@@ -35,6 +38,18 @@ _UPSTREAM_MODELS = (
     "gigaam-v3-e2e-rnnt",
     "pyannote-diarization",
 )
+
+# Catalog ids the hub has asked to keep loaded. Process-local: a gateway
+# restart starts empty, and reconcile unloads weights no hold still needs.
+# Do not invent holds just because a model server still has weights resident.
+_holds: set[str] = set()
+
+# Resident enough to occupy (or be about to occupy) memory. ``unloading`` is
+# already on its way out; ``error`` / ``unloaded`` have nothing to free.
+_RESIDENT = frozenset({"loaded", "loading"})
+
+_gate_loop: asyncio.AbstractEventLoop | None = None
+_gate: asyncio.Lock | None = None
 
 # A stopped server has no Docker alias, so the lookup is forwarded to host DNS.
 # glibc holds one resolver lock for the whole query; repeating it on every poll
@@ -220,6 +235,67 @@ def public_model(
     return item
 
 
+def _lifecycle_lock() -> asyncio.Lock:
+    """One lock per running loop.
+
+    Unit tests call ``asyncio.run`` more than once. An ``asyncio.Lock`` is
+    bound to the loop that first waited on it, so a lock created at import
+    would raise on the next test.
+    """
+    global _gate, _gate_loop
+    loop = asyncio.get_running_loop()
+    if _gate is None or _gate_loop is not loop:
+        _gate = asyncio.Lock()
+        _gate_loop = loop
+    return _gate
+
+
+def holds() -> frozenset[str]:
+    """Catalog ids currently retaining their weight piles."""
+    return frozenset(_holds)
+
+
+def piles_needed() -> set[str]:
+    """Weight piles retained by at least one catalog hold."""
+    needed: set[str] = set()
+    for model_id in _holds:
+        for pile in targets_for(model_id) or []:
+            needed.add(pile)
+    return needed
+
+
+def _resident(status: dict[str, Any] | None) -> bool:
+    return str((status or {}).get("value") or "") in _RESIDENT
+
+
+def status_for_hold(model_id: str, parts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Catalog row status follows the hold, not stray process memory.
+
+    No hold means ``unloaded``, even when another row keeps the same ASR
+    weights loaded. A held composite is loaded only when every component is.
+    Device is kept so the monitor can still show which container this row uses.
+    """
+    if model_id not in _holds:
+        device = next(
+            (
+                str(part["device"])
+                for part in parts
+                if isinstance(part.get("device"), str) and part.get("device")
+            ),
+            None,
+        )
+        return {
+            "value": "unloaded",
+            "started_at": None,
+            "ready_at": None,
+            "error": None,
+            "device": device,
+        }
+    if model_id in COMPOSITE_COMPONENTS:
+        return aggregate_status(parts, require_all=True)
+    return parts[0] if parts else down_status(f"{model_id} unavailable")
+
+
 def targets_for(model_id: str) -> list[str] | None:
     """Component ids to load/unload, or None when the id is unknown.
 
@@ -272,23 +348,91 @@ async def fetch_status_map() -> dict[str, dict[str, Any]]:
     return dict(zip(_UPSTREAM_MODELS, rows, strict=True))
 
 
-async def build_public_models() -> list[dict[str, Any]]:
-    statuses = await fetch_status_map()
+def _render_public(statuses: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for model in MODELS:
         model_id = str(model["id"])
         component_ids = COMPOSITE_COMPONENTS.get(model_id)
         if component_ids:
             components = [{"id": cid, "status": statuses[cid]} for cid in component_ids]
-            status = aggregate_status(
-                [row["status"] for row in components],
-                require_all=True,
-            )
+            status = status_for_hold(model_id, [row["status"] for row in components])
             out.append(public_model(model, status, components))
             continue
-        status = statuses.get(model_id) or down_status(f"{model_id} unavailable")
-        out.append(public_model(model, status, None))
+        upstream = statuses.get(model_id) or down_status(f"{model_id} unavailable")
+        out.append(public_model(model, status_for_hold(model_id, [upstream]), None))
     return out
+
+
+async def _drop_orphans(
+    statuses: dict[str, dict[str, Any]],
+) -> list[tuple[str, int, dict[str, Any]]]:
+    """Unload piles that are resident but no hold needs them.
+
+    Statuses are the ones the caller already fetched. Unloaded and error
+    piles are skipped, so a catalog poll does not touch a quiet upstream.
+    """
+    needed = piles_needed()
+    issued: list[tuple[str, int, dict[str, Any]]] = []
+    for pile in _UPSTREAM_MODELS:
+        if pile in needed or not _resident(statuses.get(pile)):
+            continue
+        code, body = await proxy_action(pile, "unload")
+        issued.append((pile, code, body))
+        _note_unload(statuses, pile, code, body)
+    return issued
+
+
+def _note_unload(
+    statuses: dict[str, dict[str, Any]],
+    pile: str,
+    code: int,
+    body: dict[str, Any],
+) -> None:
+    """Reflect an unload we just accepted so this response is not stale.
+
+    A failed unload leaves the previous status in place, and the next catalog
+    build tries again.
+    """
+    prev = statuses.get(pile) or {}
+    device = prev.get("device")
+    if code == 200:
+        statuses[pile] = {
+            "value": "unloaded",
+            "started_at": None,
+            "ready_at": None,
+            "error": None,
+            "device": device,
+        }
+        return
+    if code != 202:
+        return
+    started = body.get("started_at") if isinstance(body, dict) else None
+    statuses[pile] = {
+        "value": "unloading",
+        "started_at": started if isinstance(started, (int, float)) else None,
+        "ready_at": None,
+        "error": None,
+        "device": device,
+    }
+
+
+async def reconcile_orphans() -> list[str]:
+    """Drop weight piles no catalog hold needs.
+
+    Used on gateway startup (holds are empty, so every resident pile is an
+    orphan) and whenever the public catalog is built.
+    """
+    async with _lifecycle_lock():
+        statuses = await fetch_status_map()
+        issued = await _drop_orphans(statuses)
+    return [pile for pile, _code, _body in issued]
+
+
+async def build_public_models() -> list[dict[str, Any]]:
+    async with _lifecycle_lock():
+        statuses = await fetch_status_map()
+        await _drop_orphans(statuses)
+        return _render_public(statuses)
 
 
 async def public_model_by_id(model_id: str) -> dict[str, Any] | None:
@@ -379,9 +523,60 @@ def merge_action(model_id: str, action: str, results: list[tuple[int, dict[str, 
     )
 
 
+def _loading_result(pile: str, status: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    body: dict[str, Any] = {"model": pile, "state": "loading"}
+    started = status.get("started_at")
+    if isinstance(started, (int, float)):
+        body["started_at"] = started
+    return 202, body
+
+
+async def _load_missing(
+    piles: list[str],
+    statuses: dict[str, dict[str, Any]],
+) -> list[tuple[int, dict[str, Any]]]:
+    """Start load only for piles that are not already loaded or loading."""
+    pending: list[str] = []
+    results: list[tuple[int, dict[str, Any]]] = []
+    for pile in piles:
+        status = statuses.get(pile) or {}
+        value = str(status.get("value") or "")
+        if value == "loaded":
+            results.append((200, {"model": pile, "state": "loaded"}))
+        elif value == "loading":
+            results.append(_loading_result(pile, status))
+        else:
+            pending.append(pile)
+    if pending:
+        loaded = await asyncio.gather(*(proxy_action(pile, "load") for pile in pending))
+        results.extend(loaded)
+    return results
+
+
+def _satisfied(action: str, model_id: str) -> JSONResponse:
+    state = "loaded" if action == "load" else "unloaded"
+    return JSONResponse(status_code=200, content={"model": model_id, "state": state})
+
+
 async def perform(model_id: str, action: str) -> JSONResponse:
     targets = targets_for(model_id)
     if not targets:
         return api_error(404, f"Model not found: {model_id}", code="model_not_found", param="model")
-    results = list(await asyncio.gather(*(proxy_action(target, action) for target in targets)))
-    return merge_action(model_id, action, results)
+    async with _lifecycle_lock():
+        if action == "load":
+            _holds.add(model_id)
+            statuses = await fetch_status_map()
+            results = await _load_missing(targets, statuses)
+            if not results:
+                return _satisfied(action, model_id)
+            return merge_action(model_id, action, results)
+        if action == "unload":
+            _holds.discard(model_id)
+            statuses = await fetch_status_map()
+            issued = await _drop_orphans(statuses)
+            relevant = [(code, body) for pile, code, body in issued if pile in targets]
+            if not relevant:
+                return _satisfied(action, model_id)
+            return merge_action(model_id, action, relevant)
+        results = list(await asyncio.gather(*(proxy_action(target, action) for target in targets)))
+        return merge_action(model_id, action, results)

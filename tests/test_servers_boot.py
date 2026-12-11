@@ -242,3 +242,11 @@ def test_pyannote_server_lifecycle() -> None:
             "INFER_PATH": "/v1/audio/diarize",
         },
     )
+
+
+def load_tests(loader, tests, pattern):
+    import sys
+
+    import tests as tests_pkg
+
+    return tests_pkg.load_function_tests(loader, tests, pattern, sys.modules[__name__])

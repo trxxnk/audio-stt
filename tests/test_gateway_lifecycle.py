@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import sys
+from unittest.mock import patch
 
 import httpx
 from fastapi.testclient import TestClient
@@ -160,7 +162,7 @@ def test_merge_action_codes() -> None:
     assert down.status_code == 503
 
 
-def test_proxy_posts_empty_body(monkeypatch) -> None:
+def test_proxy_posts_empty_body() -> None:
     seen: dict = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -175,8 +177,8 @@ def test_proxy_posts_empty_body(monkeypatch) -> None:
         kwargs["transport"] = transport
         return real(*args, **kwargs)
 
-    monkeypatch.setattr("app.lifecycle.httpx.AsyncClient", factory)
-    code, body = asyncio.run(proxy_action("whisper-large-v3", "load"))
+    with patch("app.lifecycle.httpx.AsyncClient", factory):
+        code, body = asyncio.run(proxy_action("whisper-large-v3", "load"))
     assert code == 202
     assert body["state"] == "loading"
     assert seen["body"] == b""
@@ -225,7 +227,12 @@ def test_upstream_down_status() -> None:
     assert status["error"]
 
 
-def test_catalog_fills_status_and_components(monkeypatch) -> None:
+def test_catalog_fills_status_and_components() -> None:
+    from app import lifecycle
+
+    lifecycle._holds.clear()
+    calls: list[tuple[str, str]] = []
+
     async def fake_map() -> dict:
         return {
             "whisper-large-v3": _status("loaded", device="cuda", ready_at=11),
@@ -233,8 +240,15 @@ def test_catalog_fills_status_and_components(monkeypatch) -> None:
             "pyannote-diarization": down_status("pyannote-server unavailable: refused"),
         }
 
-    monkeypatch.setattr("app.lifecycle.fetch_status_map", fake_map)
-    with TestClient(app) as client:
+    async def fake_proxy(model_id: str, action: str) -> tuple[int, dict]:
+        calls.append((model_id, action))
+        return 200, {"model": model_id, "state": "unloaded"}
+
+    with (
+        patch("app.lifecycle.fetch_status_map", fake_map),
+        patch("app.lifecycle.proxy_action", fake_proxy),
+        TestClient(app) as client,
+    ):
         payload = client.get("/v1/models").json()
     by_id = {row["id"]: row for row in payload["data"]}
     assert set(by_id) == {
@@ -247,41 +261,72 @@ def test_catalog_fills_status_and_components(monkeypatch) -> None:
     assert whisper["owned_by"] == "whisper-server"
     assert whisper["name"]
     assert "backend" not in whisper
-    assert whisper["status"]["value"] == "loaded"
+    # No hold: the row is unloaded even though whisper weights are resident.
+    # Startup/catalog reconcile unloads that orphan.
+    assert whisper["status"]["value"] == "unloaded"
     assert whisper["status"]["device"] == "cuda"
     assert "components" not in whisper
+    assert lifecycle.holds() == frozenset()
+    assert ("whisper-large-v3", "unload") in calls
+    assert ("pyannote-diarization", "unload") not in calls
+    assert ("gigaam-v3-e2e-rnnt", "unload") not in calls
 
     composite = by_id["whisper-large-v3+pyannote"]
     assert composite["owned_by"] == "stt-gateway"
-    assert composite["status"]["value"] == "loaded"
+    assert composite["status"]["value"] == "unloaded"
     assert composite["status"]["device"] == "cuda"
     assert [part["id"] for part in composite["components"]] == [
         "whisper-large-v3",
         "pyannote-diarization",
     ]
+    assert composite["components"][0]["status"]["value"] == "unloaded"
     assert composite["components"][0]["status"]["device"] == "cuda"
     assert composite["components"][1]["status"]["value"] == "error"
     assert composite["components"][1]["status"]["device"] is None
     assert "input_modalities" in composite
 
     giga = by_id["gigaam-v3-e2e-rnnt+pyannote"]
-    # One component unloaded, the other in error: not loaded, and not all failed.
     assert giga["status"]["value"] == "unloaded"
     assert giga["status"]["device"] == "cpu"
     assert giga["components"][1]["status"]["device"] is None
 
 
-def test_load_proxies_components_not_pipeline(monkeypatch) -> None:
+def test_load_proxies_components_not_pipeline() -> None:
+    from app import lifecycle
+
+    lifecycle._holds.clear()
     calls: list[tuple[str, str]] = []
+    # Lifespan runs before the posts. Until ``go`` it must not see resident
+    # weights, or startup reconcile would unload gigaam before the route does.
+    phase = {"go": False}
+    state = {
+        "whisper-large-v3": "unloaded",
+        "gigaam-v3-e2e-rnnt": "unloaded",
+        "pyannote-diarization": "unloaded",
+    }
+
+    async def fake_map() -> dict:
+        view = state if phase["go"] else {mid: "unloaded" for mid in state}
+        return {
+            mid: _status(value, device="cpu", ready_at=1 if value == "loaded" else None)
+            for mid, value in view.items()
+        }
 
     async def fake_proxy(model_id: str, action: str) -> tuple[int, dict]:
         calls.append((model_id, action))
-        if model_id == "pyannote-diarization":
-            return 202, {"model": model_id, "state": action, "started_at": 7}
-        return 200, {"model": model_id, "state": "loaded"}
+        if action == "load" and model_id == "pyannote-diarization":
+            state[model_id] = "loading"
+            return 202, {"model": model_id, "state": "loading", "started_at": 7}
+        state[model_id] = "loaded" if action == "load" else "unloaded"
+        return 200, {"model": model_id, "state": state[model_id]}
 
-    monkeypatch.setattr("app.lifecycle.proxy_action", fake_proxy)
-    with TestClient(app) as client:
+    with (
+        patch("app.lifecycle.fetch_status_map", fake_map),
+        patch("app.lifecycle.proxy_action", fake_proxy),
+        TestClient(app) as client,
+    ):
+        phase["go"] = True
+        state["gigaam-v3-e2e-rnnt"] = "loaded"
         response = client.post("/v1/models/whisper-large-v3+pyannote/load", json={"device": "cpu"})
         plain = client.post("/v1/models/gigaam-v3-e2e-rnnt/unload")
         missing = client.post("/v1/models/diarize-transcribe/load")
@@ -295,5 +340,14 @@ def test_load_proxies_components_not_pipeline(monkeypatch) -> None:
     assert ("whisper-large-v3", "load") in calls
     assert ("pyannote-diarization", "load") in calls
     assert ("gigaam-v3-e2e-rnnt", "unload") in calls
+    assert ("whisper-large-v3", "unload") not in calls
+    assert ("pyannote-diarization", "unload") not in calls
     assert all("diarize" not in model_id for model_id, _action in calls)
     assert config.PIPELINE_URL.endswith(":9413")
+    lifecycle._holds.clear()
+
+
+def load_tests(loader, tests, pattern):
+    import tests as tests_pkg
+
+    return tests_pkg.load_function_tests(loader, tests, pattern, sys.modules[__name__])

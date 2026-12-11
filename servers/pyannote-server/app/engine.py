@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import app.compat  # noqa: F401  # before any torch / pyannote import
+
 import gc
 import os
 import tempfile
@@ -73,6 +75,23 @@ def configured_device() -> str:
     except Exception:  # noqa: BLE001
         pass
     return "cpu"
+
+
+def annotation_from_pipeline(output: Any) -> Any:
+    """pyannote.audio 4.x returns DiarizeOutput; older pipelines return Annotation.
+
+    DiarizeOutput has no ``itertracks`` — the Annotation lives on
+    ``speaker_diarization`` (or ``exclusive_speaker_diarization``).
+    """
+    if hasattr(output, "itertracks"):
+        return output
+    for name in ("speaker_diarization", "exclusive_speaker_diarization"):
+        annotation = getattr(output, name, None)
+        if annotation is not None and hasattr(annotation, "itertracks"):
+            return annotation
+    raise TypeError(
+        f"Unexpected diarization output type: {type(output).__name__}"
+    )
 
 
 class PyannoteEngine:
@@ -160,9 +179,10 @@ class PyannoteEngine:
             if isinstance(speaker_count, int):
                 kwargs["num_speakers"] = speaker_count
             try:
-                annotation = self._pipeline(tmp_path, **kwargs)
+                output = self._pipeline(tmp_path, **kwargs)
             except TypeError:
-                annotation = self._pipeline(tmp_path)
+                output = self._pipeline(tmp_path)
+            annotation = annotation_from_pipeline(output)
 
             turns: list[dict[str, Any]] = []
             for turn, _, speaker in annotation.itertracks(yield_label=True):

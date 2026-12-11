@@ -5,30 +5,32 @@ Handoff между сессиями и устройствами. Обновля�
 
 ## Текущий фокус
 
-- Lifecycle весов на model-server'ах и в stt-gateway. GigaAM CUDA и шлюз подняты с этим кодом.
+- Стек CUDA поднят. Hold на шлюзе и стенд `/ui` прогнаны. Дальше — проверка транскрибации с хаба и полный прогон Whisper+pyannote на файле.
+- Gateway пересоздан для оформления кнопок копирования; после перезапуска holds сброшены и модели выгружены.
 
 ## Недавно сделано
 
-- **Связка с audio-tts и хабом** (2026-12-10): README, AGENTS и этот контракт фиксируют совместную разработку. Новый приём переносится в `../audio-tts` (или в CONTINUITY объясняется, почему нет), контракт обновляется, хаб подключает его в `adapters/stt.py`.
-- `whisper-server`, `gigaam-server`, `pyannote-server`: `GET /v1/models` со `status` (включая `device` до загрузки весов), `POST /v1/models/{id}/load|unload` с пустым телом. Старт без весов (`PRELOAD=false`). Транскрибация незагруженной модели — 409 `model_not_loaded`.
-- `stt-gateway`: статус с upstream, прокси load/unload, композиты `whisper-large-v3+pyannote` и `gigaam-v3-e2e-rnnt+pyannote` (грузятся ASR + `pyannote-diarization`). `diarize-transcribe` не цель load.
-- `compose/docker-compose.yml`: проект `audio-stt`, профили `cpu`/`gpu`, алиасы `whisper-server` / `gigaam-server` / `pyannote-server`. Ярлыки `docker-compose.cpu.yml` и `docker-compose.cuda.yml` сохранены.
-- Unit-тесты без весов: `tests/test_lifecycle.py`, `tests/test_gateway_lifecycle.py`, `tests/test_servers_boot.py`.
+- **Индикаторы стенда** (2026-12-11): только в Status при переключении весов показывается приблизительный прогресс, при распознавании — спиннер Gradio и прошедшее время, как в audio-tts. Gateway пересобран; загрузка Whisper, индикаторы и распознавание проверены через `/ui`.
+- **Hold на шлюзе** (2026-12-11): `load`/`unload` ставят и снимают hold строки. Куча выгружается, только если её больше никто не держит. Статус строки — hold, не VRAM. После рестарта шлюза holds пустые, резидентные веса выгружаются. Живой smoke на GigaAM+pyannote: pyannote не зависает. В TTS не переносилось: там нет общей кучи на несколько публичных строк. Контракт lifecycle в хабе обновлён.
+- **Стенд** (`gateway/stt-gateway/demo/`): поля из `GET /v1/models`, модель справа от заголовка, состояние весов, Transcribe сам делает публичные load/unload по семьям Whisper/GigaAM. Страница http://127.0.0.1:9400/ui. Образ `stt-gateway:cpu` пересобран.
+- **Pyannote CUDA**: polyfill `sys.get_int_max_str_digits` для Python 3.11.0rc1 в образе (`app/compat.py`). Без него load падал. Слой `app/` доложен в тег `:cuda` без полной пересборки torch.
+- Unit-тесты: `tests/test_gateway_holds.py`, `tests/test_demo_form.py`, плюс прежние lifecycle.
 
 ## Открыто / блокеры
 
-- Whisper (`:9410`) и pyannote (`:9412`) не запущены. Образы `:cuda`/`:cpu` уже с load/unload; старт из монитора, затем ▲.
-- Полный `docker compose build` этих образов с нуля не делался: в тег доложен текущий `app/` и `stt_common` поверх сборки 2026-12-07. Следующая сборка из Dockerfile подхватит тот же код, но слой `pip` пересоберётся.
+- Полный `docker compose build` pyannote `:cuda` с нуля не делался: в тег доложен `app/` с compat. Следующая сборка из Dockerfile подхватит тот же код.
+- Через `/ui` проверен короткий файл с Whisper; GigaAM и диаризация на файле ещё не проверены.
 
 ## Решения «почему так»
 
-- Устройства в теле `load` нет: его задаёт контейнер (`WHISPER_DEVICE`, `GIGAAM_GPU`, у pyannote — видимость CUDA в torch). `status.device` только показывает это.
-- Выгрузка композита гасит и ASR, и pyannote, даже если ASR ещё нужен как отдельная модель. Так записан контракт: unload выгружает компоненты.
+- Устройства в теле `load` нет: его задаёт контейнер. `status.device` только показывает это.
+- Hold: выгрузка строки снимает только её hold. ASR остаётся, если его держит другая строка; pyannote без hold шлюз гасит.
+- Стенд оркестрирует load/unload сам. Шлюз на транскрибацию без весов отвечает 409.
 
 ## Следующий шаг
 
-- GigaAM CUDA уже прогнан: `POST /v1/models/gigaam-v3-e2e-rnnt/load` → 202, затем `loaded`, `device=cuda`.
-- Шлюз: `RES_OPTIONS=timeout:1 attempts:1`, иначе DNS остановленного алиаса держит glibc-лок и гасит запросы к живому серверу. Промах кэшируется на 2 с.
+- Прогнать транскрибацию с `/ui` или хаба на коротком файле (gigaam, затем `gigaam+pyannote`).
+- При следующей полной пересборке pyannote-cuda зафиксировать compat в образе через Dockerfile (уже в git).
 
 ## Ссылки
 

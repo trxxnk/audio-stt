@@ -1,0 +1,19 @@
+# Keep the build context small and reproducible: model weights, virtualenvs
+# and git history are mounted/installed at runtime, never COPY'd into images.
+.git
+.venv
+.venv-*
+venv
+models
+.logs
+.pytest_cache
+.ruff_cache
+**/__pycache__
+**/*.py[cod]
+tests
+docs
+scripts
+compose
+*.md
+*.log
+.env
